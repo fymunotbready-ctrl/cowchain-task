@@ -121,6 +121,7 @@ contract BettingMarket is IBettingMarket, ReentrancyGuard {
 
     /// @inheritdoc IBettingMarket
     function resolveMarket(uint8 winningOutcome) external onlyResolver nonReentrant {
+        if (marketInfo.status == MarketStatus.Resolved) revert MarketAlreadyResolved();
         if (marketInfo.status == MarketStatus.Open && block.timestamp >= marketInfo.lockTime) {
             marketInfo.status = MarketStatus.Locked;
             emit MarketLocked(marketInfo.lockTime);
