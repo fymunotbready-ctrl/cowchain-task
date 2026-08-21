@@ -18,6 +18,7 @@ contract Treasury is ITreasury, Ownable {
     uint256 public totalCollected;
 
     uint256 public constant MAX_FEE_BPS = 1000; // 10% cap
+    mapping(address => bool) public approvedCollectors;
 
     constructor(address token, uint256 initialFeeRateBps, address owner) Ownable(owner) {
         require(initialFeeRateBps <= MAX_FEE_BPS, "Fee too high");
@@ -27,17 +28,14 @@ contract Treasury is ITreasury, Ownable {
 
     /// @inheritdoc ITreasury
     function collectFee(uint256 amount) external {
-        // TODO: Implement fee collection
-        // Requirements:
-        //   - Only callable by the owner OR an approved collector (use a simple mapping)
-        //   - Transfer `amount` of bettingToken from msg.sender to this contract
-        //   - Increment totalCollected
-        //   - Emit FeeCollected event
-        //
-        // Hint: Add `mapping(address => bool) public approvedCollectors` and an
-        //       `approveCollector(address)` function callable by owner.
+        require(msg.sender == owner() || approvedCollectors[msg.sender], "Not authorized");
+        bettingToken.safeTransferFrom(msg.sender, address(this), amount);
+        totalCollected += amount;
+        emit FeeCollected(msg.sender, amount);
+    }
 
-        revert("Not implemented");
+    function approveCollector(address collector) external onlyOwner {
+        approvedCollectors[collector] = true;
     }
 
     /// @inheritdoc ITreasury

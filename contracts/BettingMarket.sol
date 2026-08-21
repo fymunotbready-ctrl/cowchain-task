@@ -88,20 +88,26 @@ contract BettingMarket is IBettingMarket, ReentrancyGuard {
 
     /// @inheritdoc IBettingMarket
     function placeBet(uint8 outcome, uint256 amount) external nonReentrant {
-        // TODO: Implement bet placement
-        // Requirements:
-        //   1. Market must be Open and block.timestamp < lockTime
-        //   2. amount > 0
-        //   3. outcome must be valid — revert InvalidOutcome if outcome >= 3
-        //   4. Transfer `amount` of bettingToken from msg.sender to this contract
-        //   5. Create a new Bet struct and store it
-        //   6. Update _outcomePools[outcome] and marketInfo.totalPool
-        //   7. Track bet in _bettorBetIds[msg.sender]
-        //   8. Emit BetPlaced event
-        //
-        // Hint: Use _betIds.length as the new bet ID before pushing.
+        if (marketInfo.status != MarketStatus.Open || block.timestamp >= marketInfo.lockTime) revert MarketNotOpen();
+        if (amount == 0) revert InvalidAmount();
+        if (outcome >= 3) revert InvalidOutcome(outcome);
 
-        revert("Not implemented");
+        bettingToken.safeTransferFrom(msg.sender, address(this), amount);
+
+        uint256 betId = _betIds.length;
+        _betIds.push(betId);
+        _bets[betId] = Bet({
+            bettor: msg.sender,
+            outcome: outcome,
+            amount: amount,
+            claimed: false
+        });
+
+        _outcomePools[outcome] += amount;
+        marketInfo.totalPool += amount;
+        _bettorBetIds[msg.sender].push(betId);
+
+        emit BetPlaced(msg.sender, outcome, amount);
     }
 
     /// @inheritdoc IBettingMarket
@@ -115,35 +121,60 @@ contract BettingMarket is IBettingMarket, ReentrancyGuard {
 
     /// @inheritdoc IBettingMarket
     function resolveMarket(uint8 winningOutcome) external onlyResolver nonReentrant {
-        // TODO: Implement market resolution
-        // Requirements:
-        //   1. Market must be Locked (or Open past lockTime — auto-lock allowed)
-        //   2. block.timestamp >= resolveTime
-        //   3. winningOutcome must be valid
-        //   4. Set marketInfo.status to Resolved, winningOutcome, emit event
-        //
-        // If market is still Open but past lockTime, transition to Locked first.
+        if (marketInfo.status == MarketStatus.Open && block.timestamp >= marketInfo.lockTime) {
+            marketInfo.status = MarketStatus.Locked;
+            emit MarketLocked(marketInfo.lockTime);
+        }
+        if (marketInfo.status != MarketStatus.Locked) revert MarketNotOpen();
+        if (block.timestamp < marketInfo.resolveTime) revert MarketNotOpen();
+        if (winningOutcome >= 3) revert InvalidOutcome(winningOutcome);
 
-        revert("Not implemented");
+        marketInfo.status = MarketStatus.Resolved;
+        marketInfo.winningOutcome = winningOutcome;
+
+        emit MarketResolved(winningOutcome, marketInfo.totalPool);
     }
 
     /// @inheritdoc IBettingMarket
     function claimWinnings() external nonReentrant {
-        // TODO: Implement winnings claim
-        // Requirements:
-        //   1. Market must be Resolved
-        //   2. Iterate over msg.sender's bets in _bettorBetIds
-        //   3. For each unclaimed bet on the winning outcome:
-        //      a. Calculate gross payout via OddsMath.calculatePayout
-        //      b. Apply fee via OddsMath.applyFee using treasury.getFeeRate()
-        //      c. Transfer net payout to msg.sender
-        //      d. Call treasury.collectFee(feeAmount) — approve first if needed
-        //      e. Mark bet as claimed
-        //   4. Emit WinningsClaimed for total payout
-        //
-        // Hint: A bettor may have multiple winning bets — sum them up.
+        if (marketInfo.status != MarketStatus.Resolved) revert MarketNotResolved();
 
-        revert("Not implemented");
+        uint256[] memory betIds = _bettorBetIds[msg.sender];
+        uint256 totalNetPayout = 0;
+        uint256 totalFee = 0;
+
+        for (uint256 i = 0; i < betIds.length; i++) {
+            uint256 betId = betIds[i];
+            Bet storage bet = _bets[betId];
+
+            if (bet.claimed) continue;
+            if (bet.outcome != marketInfo.winningOutcome) continue;
+
+            uint256 gross = OddsMath.calculatePayout(
+                bet.amount,
+                marketInfo.totalPool,
+                _outcomePools[marketInfo.winningOutcome]
+            );
+
+            (uint256 net, uint256 fee) = OddsMath.applyFee(gross, treasury.getFeeRate());
+
+            bet.claimed = true;
+            totalNetPayout += net;
+            totalFee += fee;
+        }
+
+        if (totalNetPayout == 0 && totalFee == 0) revert NotWinner();
+
+        if (totalFee > 0) {
+            bettingToken.safeIncreaseAllowance(address(treasury), totalFee);
+            treasury.collectFee(totalFee);
+        }
+
+        if (totalNetPayout > 0) {
+            bettingToken.safeTransfer(msg.sender, totalNetPayout);
+        }
+
+        emit WinningsClaimed(msg.sender, totalNetPayout);
     }
 
     /// @inheritdoc IBettingMarket
